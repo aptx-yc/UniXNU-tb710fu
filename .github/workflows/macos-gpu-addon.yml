@@ -31,7 +31,7 @@ env:
 jobs:
   gpu-addon:
     name: macos27 NativeMetal V2 (A750, zero Vulkan)
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 90
     steps:
       - name: Check out TB710FU repo
@@ -79,7 +79,7 @@ jobs:
           path: |
             .work/mesa-src
             .work/mesa-compiler-macos27
-          key: mesa-compiler-arm64e-macos27-${{ env.MESA_COMMIT }}-a7xx-quirks-v2
+          key: mesa-compiler-arm64e-macos27-${{ env.MESA_COMMIT }}-a7xx-quirks-v2-${{ runner.arch }}
 
       - name: Build & audit arm64e NativeAdrenoMetalV2.bundle and NGPUADD2 addon
         run: |
