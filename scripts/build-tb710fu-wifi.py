@@ -188,7 +188,7 @@ def invalidate_link(digest):
     return True
 
 
-def build_ath12k(module, out_dir, target):
+def build_ath12k(module, out_dir, target, build_tools):
     """Compile the vendored Ath12kWifi module into symbol-namespaced kernel objects."""
     out_dir.mkdir(parents=True, exist_ok=True)
     raw = out_dir / 'raw'
@@ -295,9 +295,10 @@ def build_ath12k(module, out_dir, target):
     }
     objs = [o for _, o, _ in jobs]
     names = set()
-    llvm = Path(subprocess.run(['brew', '--prefix', 'llvm'], check=True, capture_output=True, text=True).stdout.strip()) / 'bin'
+    llvm_nm = build_tools.tool('llvm-nm')
+    llvm_objcopy = build_tools.tool('llvm-objcopy')
     for o in raw_objects:
-        res = subprocess.run([str(llvm / 'llvm-nm'), '-g', '--defined-only', str(o)], check=True, capture_output=True, text=True)
+        res = subprocess.run([llvm_nm, '-g', '--defined-only', str(o)], check=True, capture_output=True, text=True)
         for line in res.stdout.splitlines():
             parts = line.split()
             if len(parts) == 3 and parts[2] not in keep:
@@ -306,7 +307,7 @@ def build_ath12k(module, out_dir, target):
     mapping.write_text(''.join(f'{n} _nwk{n}\n' for n in sorted(names)))
     for o in objs:
         shutil.copyfile(raw / o.name, o)
-        subprocess.run([str(llvm / 'llvm-objcopy'), f'--redefine-syms={mapping}', str(o)], check=True)
+        subprocess.run([llvm_objcopy, f'--redefine-syms={mapping}', str(o)], check=True)
         target.check_object(o.read_bytes(), o.name)
     return objs
 
@@ -332,6 +333,7 @@ def main():
 
     adapter = helper('tb710fu_ufs_adapter', device / 'scripts/build-tb710fu-ufs-adapter.py')
     target = helper('tb710fu_source_target', framework / 'scripts/kernel_target.py')
+    build_tools = helper('tb710fu_build_util', framework / 'scripts/unixnu/util.py')
 
     OUT.mkdir(parents=True, exist_ok=True)
     archive = OUT / 'libTb710fuWifi.a'
@@ -382,7 +384,7 @@ def main():
             target.check_object(output.read_bytes(), source.name)
             objects.append(output)
 
-    ath12k_objs = build_ath12k(DEVICE / 'drivers/Ath12kWifi', OUT / 'ath12k', target)
+    ath12k_objs = build_ath12k(DEVICE / 'drivers/Ath12kWifi', OUT / 'ath12k', target, build_tools)
     objects.extend(ath12k_objs)
 
     subprocess.run(['xcrun', 'ar', 'rcs', str(archive), *map(str, objects)], check=True)
