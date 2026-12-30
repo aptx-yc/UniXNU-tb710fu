@@ -72,6 +72,11 @@ void tb710fu_double_tap_wake_set(int enabled);
 int tb710fu_no_sleep_get(void);
 void tb710fu_no_sleep_set(int enabled);
 
+/* Keep USB CDC (COM5) alive across system sleep (0=suspend DWC3, 1=keep). */
+int tb710fu_cdc_keep_in_sleep_get(void);
+void tb710fu_cdc_keep_in_sleep_set(int enabled);
+size_t tb710fu_sleep_drain_status(char *dst, size_t capacity);
+
 /* NT36532 active stylus and CPS8601 magnetic charging dock. */
 int tb710fu_pen_get(void);
 uint32_t tb710fu_pen_activity(void);

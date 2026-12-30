@@ -112,6 +112,22 @@ static int wifi_region_preference(struct sysctl_oid *oid, void *, int, struct sy
     return nw_wifi_region_prefer(static_cast<unsigned>(code)) ? EBUSY : 0;
 }
 
+static volatile int gWifiSleepMode = 0; // 0=power off radio in sleep, 1=keep associated (Android style)
+
+static int wifi_sleep_mode_sysctl(struct sysctl_oid *oid, void *, int, struct sysctl_req *req)
+{
+    int val = __atomic_load_n(&gWifiSleepMode, __ATOMIC_RELAXED);
+    const int err = sysctl_handle_int(oid, &val, 0, req);
+    if (err || !req->newptr) return err;
+    if (val != 0 && val != 1) return EINVAL;
+    __atomic_store_n(&gWifiSleepMode, val, __ATOMIC_RELAXED);
+    return 0;
+}
+
+SYSCTL_PROC(_kern, OID_AUTO, tb710fu_wifi_sleep_mode,
+    CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+    nullptr, 0, wifi_sleep_mode_sysctl, "I", "Wi-Fi sleep mode: 0=radio off, 1=keep associated (no scan)");
+
 SYSCTL_PROC(_kern, OID_AUTO, tb710fu_wifi_region_preference,
     CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     nullptr, 0, wifi_region_preference, "I", "Board country preference, zero selects automatic");
@@ -1793,15 +1809,21 @@ int stageAth12k(uint32_t mode)
         const uint64_t ticket = wifiIdleTicket();
         const uint32_t request = __atomic_load_n(&gSleepGeneration, __ATOMIC_ACQUIRE);
         if (request & 1u) {
-            sheng_wifi_system_power(false);
-            printf("TB710FU Wifi: standby radio parked generation=%u\n", request);
+            const bool keepAssoc = __atomic_load_n(&gWifiSleepMode, __ATOMIC_ACQUIRE) != 0;
+            if (!keepAssoc) {
+                sheng_wifi_system_power(false);
+                printf("TB710FU Wifi: standby radio parked generation=%u\n", request);
+            } else {
+                printf("TB710FU Wifi: standby keep-assoc generation=%u\n", request);
+            }
             __atomic_store_n(&gSleepAck, request, __ATOMIC_RELEASE);
             for (;;) {
                 const uint64_t parkedTicket = wifiIdleTicket();
                 if (__atomic_load_n(&gSleepGeneration, __ATOMIC_ACQUIRE) != request) break;
-                wifiIdleWait(100, parkedTicket);
+                if (keepAssoc) (void)nw_wifi_step();
+                wifiIdleWait(keepAssoc ? 80u : 100u, parkedTicket);
             }
-            if (!(__atomic_load_n(&gSleepGeneration, __ATOMIC_ACQUIRE) & 1u)) {
+            if (!keepAssoc && !(__atomic_load_n(&gSleepGeneration, __ATOMIC_ACQUIRE) & 1u)) {
                 sheng_wifi_system_power(true);
                 printf("TB710FU Wifi: standby worker resumed generation=%u\n", request);
             }
@@ -1868,7 +1890,7 @@ int stageAth12k(uint32_t mode)
              * scan retry is measured in seconds. */
             if (idle.state >= NW_STA_AUTH) waitMs = 5;
             if (nw_wifi_stats.stage >= 4 && tb710fu_backlight_is_off()) {
-                waitMs = (idle.state >= NW_STA_AUTH) ? 40u : 100u;
+                waitMs = (idle.state >= NW_STA_AUTH) ? 80u : 150u;
             }
             /* Before the module reports READY (stage 4) it is still loading
              * firmware and bringing up MHI, where the module's own timeouts are
